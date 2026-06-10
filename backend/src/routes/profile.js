@@ -1,37 +1,28 @@
 const express = require('express');
-const Joi = require('joi');
 
-const prisma = require('../lib/prisma');
+const supabase = require('../lib/supabase');
 const { createSignedImageUrl, deleteImage, uploadImage } = require('../lib/storage');
 const { requireAuth } = require('../middleware/auth');
 
 const router = express.Router();
 
-// Allowed image MIME types and max size (5MB)
 const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/png'];
-const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB
+const MAX_FILE_SIZE = 5 * 1024 * 1024;
 
-function formatValidationError(error) {
-  return error.details.reduce(
-    (result, item) => {
-      const field = item.path[0];
-      if (field && !result.errors[field]) {
-        result.errors[field] = item.message;
-      }
-      return result;
-    },
-    {
-      message: 'Vui lòng kiểm tra lại thông tin đã nhập',
-      errors: {},
-    },
-  );
+function toProfile(row) {
+  if (!row) return null;
+  return {
+    userId: row.user_id,
+    fullBodyPhotoPath: row.full_body_photo_path,
+    heightCm: row.height_cm != null ? Number(row.height_cm) : null,
+    weightKg: row.weight_kg != null ? Number(row.weight_kg) : null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
 }
 
 async function normalizeProfile(profile) {
-  if (!profile) {
-    return null;
-  }
-
+  if (!profile) return null;
   return {
     ...profile,
     fullBodyPhotoUrl: await createSignedImageUrl(profile.fullBodyPhotoPath),
@@ -39,6 +30,7 @@ async function normalizeProfile(profile) {
 }
 
 async function deleteImageQuietly(photoPath) {
+  if (!photoPath) return;
   try {
     await deleteImage(photoPath);
   } catch (error) {
@@ -46,20 +38,20 @@ async function deleteImageQuietly(photoPath) {
   }
 }
 
-// GET /api/profile — Lấy thông tin hồ sơ của user hiện tại
 router.get('/', requireAuth, async (req, res, next) => {
   try {
-    const profile = await prisma.userProfile.findUnique({
-      where: { userId: req.user.sub },
-    });
+    const { data: row } = await supabase
+      .from('user_profiles')
+      .select('*')
+      .eq('user_id', req.user.sub)
+      .maybeSingle();
 
-    return res.json({ profile: await normalizeProfile(profile) });
+    return res.json({ profile: await normalizeProfile(toProfile(row)) });
   } catch (error) {
     return next(error);
   }
 });
 
-// PATCH /api/profile — Cập nhật chiều cao, cân nặng và/hoặc ảnh toàn thân
 router.patch('/', requireAuth, async (req, res, next) => {
   let newPhotoPath = null;
   let profileSaved = false;
@@ -67,11 +59,9 @@ router.patch('/', requireAuth, async (req, res, next) => {
   try {
     const userId = req.user.sub;
 
-    // Handle file upload if present
     if (req.files && req.files.photo) {
       const file = req.files.photo;
 
-      // Validate MIME type
       if (!ALLOWED_MIME_TYPES.includes(file.mimetype)) {
         return res.status(400).json({
           message: 'Định dạng ảnh không được hỗ trợ',
@@ -79,7 +69,6 @@ router.patch('/', requireAuth, async (req, res, next) => {
         });
       }
 
-      // Validate file size
       if (file.size > MAX_FILE_SIZE) {
         return res.status(400).json({
           message: 'Kích thước ảnh vượt quá giới hạn',
@@ -90,7 +79,6 @@ router.patch('/', requireAuth, async (req, res, next) => {
       newPhotoPath = await uploadImage(file, 'photos', userId);
     }
 
-    // Build update data from form fields (multipart or JSON)
     const updates = {};
 
     if (req.body.heightCm !== undefined && req.body.heightCm !== '') {
@@ -119,39 +107,48 @@ router.patch('/', requireAuth, async (req, res, next) => {
       updates.fullBodyPhotoPath = newPhotoPath;
     }
 
-    // If no changes, return early
     if (Object.keys(updates).length === 0 && !req.files?.photo) {
-      const profile = await prisma.userProfile.findUnique({
-        where: { userId },
-      });
-      return res.json({ profile: await normalizeProfile(profile) });
+      const { data: row } = await supabase
+        .from('user_profiles')
+        .select('*')
+        .eq('user_id', userId)
+        .maybeSingle();
+      return res.json({ profile: await normalizeProfile(toProfile(row)) });
     }
 
-    const currentProfile = await prisma.userProfile.findUnique({
-      where: { userId },
-    });
+    const { data: currentRow } = await supabase
+      .from('user_profiles')
+      .select('full_body_photo_path')
+      .eq('user_id', userId)
+      .maybeSingle();
 
-    // Upsert profile (create if doesn't exist, update otherwise)
-    const profile = await prisma.userProfile.upsert({
-      where: { userId },
-      create: { userId, ...updates },
-      update: updates,
-    });
+    const dbData = { user_id: userId };
+    if (updates.heightCm !== undefined) dbData.height_cm = updates.heightCm;
+    if (updates.weightKg !== undefined) dbData.weight_kg = updates.weightKg;
+    if (updates.fullBodyPhotoPath !== undefined) dbData.full_body_photo_path = updates.fullBodyPhotoPath;
+
+    const { data: upserted, error: upsertError } = await supabase
+      .from('user_profiles')
+      .upsert(dbData)
+      .select('*')
+      .single();
+
+    if (upsertError) throw upsertError;
+
     profileSaved = true;
 
-    if (newPhotoPath && currentProfile?.fullBodyPhotoPath) {
-      await deleteImageQuietly(currentProfile.fullBodyPhotoPath);
+    if (newPhotoPath && currentRow?.full_body_photo_path) {
+      await deleteImageQuietly(currentRow.full_body_photo_path);
     }
 
     return res.json({
       message: 'Cập nhật hồ sơ thành công',
-      profile: await normalizeProfile(profile),
+      profile: await normalizeProfile(toProfile(upserted)),
     });
   } catch (error) {
     if (newPhotoPath && !profileSaved) {
       await deleteImageQuietly(newPhotoPath);
     }
-
     return next(error);
   }
 });

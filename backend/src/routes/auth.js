@@ -1,7 +1,7 @@
 const express = require('express');
 const Joi = require('joi');
 
-const prisma = require('../lib/prisma');
+const supabase = require('../lib/supabase');
 const { hashPassword, verifyPassword } = require('../lib/password');
 const { signToken } = require('../lib/jwt');
 const { requireAuth } = require('../middleware/auth');
@@ -42,18 +42,23 @@ function formatValidationError(error) {
   return error.details.reduce(
     (result, item) => {
       const field = item.path[0];
-
       if (field && !result.errors[field]) {
         result.errors[field] = item.message;
       }
-
       return result;
     },
-    {
-      message: 'Vui lòng kiểm tra lại thông tin đã nhập',
-      errors: {},
-    },
+    { message: 'Vui lòng kiểm tra lại thông tin đã nhập', errors: {} },
   );
+}
+
+function toUser(row) {
+  return {
+    id: row.id,
+    email: row.email,
+    role: row.role,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
 }
 
 router.post('/register', async (req, res, next) => {
@@ -67,48 +72,41 @@ router.post('/register', async (req, res, next) => {
       return res.status(400).json(formatValidationError(error));
     }
 
-    const existingUser = await prisma.user.findUnique({
-      where: { email: value.email },
-    });
+    const { data: existingUser } = await supabase
+      .from('users')
+      .select('id')
+      .eq('email', value.email)
+      .maybeSingle();
 
     if (existingUser) {
       return res.status(409).json({
         message: 'Email này đã được sử dụng',
-        errors: {
-          email: 'Email này đã được sử dụng',
-        },
+        errors: { email: 'Email này đã được sử dụng' },
       });
     }
 
     const passwordHash = await hashPassword(value.password);
-    const user = await prisma.user.create({
-      data: {
-        email: value.email,
-        passwordHash,
-      },
-      select: {
-        id: true,
-        email: true,
-        role: true,
-        createdAt: true,
-        updatedAt: true,
-      },
-    });
+    const { data: user, error: insertError } = await supabase
+      .from('users')
+      .insert({ email: value.email, password_hash: passwordHash })
+      .select('id, email, role, created_at, updated_at')
+      .single();
+
+    if (insertError) {
+      if (insertError.code === '23505') {
+        return res.status(409).json({
+          message: 'Email này đã được sử dụng',
+          errors: { email: 'Email này đã được sử dụng' },
+        });
+      }
+      throw insertError;
+    }
 
     return res.status(201).json({
       message: 'Đăng ký thành công. Bạn có thể đăng nhập để tiếp tục.',
-      user,
+      user: toUser(user),
     });
   } catch (error) {
-    if (error.code === 'P2002') {
-      return res.status(409).json({
-        message: 'Email này đã được sử dụng',
-        errors: {
-          email: 'Email này đã được sử dụng',
-        },
-      });
-    }
-
     return next(error);
   }
 });
@@ -124,36 +122,28 @@ router.post('/login', async (req, res, next) => {
       return res.status(400).json(formatValidationError(error));
     }
 
-    const user = await prisma.user.findUnique({
-      where: { email: value.email.toLowerCase() },
-    });
+    const { data: user } = await supabase
+      .from('users')
+      .select('id, email, role, password_hash, created_at, updated_at')
+      .eq('email', value.email.toLowerCase())
+      .maybeSingle();
 
     if (!user) {
       return res.status(401).json({ message: 'Invalid email or password' });
     }
 
-    const passwordMatch = await verifyPassword(value.password, user.passwordHash);
+    const passwordMatch = await verifyPassword(value.password, user.password_hash);
 
     if (!passwordMatch) {
       return res.status(401).json({ message: 'Invalid email or password' });
     }
 
-    const token = signToken({
-      sub: user.id,
-      email: user.email,
-      role: user.role,
-    });
+    const token = signToken({ sub: user.id, email: user.email, role: user.role });
 
     return res.json({
       message: 'Login successful',
       token,
-      user: {
-        id: user.id,
-        email: user.email,
-        role: user.role,
-        createdAt: user.createdAt,
-        updatedAt: user.updatedAt,
-      },
+      user: toUser(user),
     });
   } catch (error) {
     return next(error);
@@ -162,22 +152,17 @@ router.post('/login', async (req, res, next) => {
 
 router.get('/me', requireAuth, async (req, res, next) => {
   try {
-    const user = await prisma.user.findUnique({
-      where: { id: req.user.sub },
-      select: {
-        id: true,
-        email: true,
-        role: true,
-        createdAt: true,
-        updatedAt: true,
-      },
-    });
+    const { data: user } = await supabase
+      .from('users')
+      .select('id, email, role, created_at, updated_at')
+      .eq('id', req.user.sub)
+      .maybeSingle();
 
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
     }
 
-    return res.json({ user });
+    return res.json({ user: toUser(user) });
   } catch (error) {
     return next(error);
   }

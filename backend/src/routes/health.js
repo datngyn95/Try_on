@@ -1,6 +1,5 @@
 const express = require('express');
-
-const prisma = require('../lib/prisma');
+const supabase = require('../lib/supabase');
 
 const router = express.Router();
 
@@ -8,17 +7,16 @@ router.get('/', async (req, res) => {
   const timestamp = new Date().toISOString();
 
   try {
-    await prisma.$queryRaw`SELECT 1`;
+    const { error } = await supabase.from('users').select('id').limit(1);
+    if (error) throw error;
 
     return res.json({
       status: 'ok',
       service: 'try-on-api',
       timestamp,
-      database: {
-        status: 'ok',
-      },
+      database: { status: 'ok' },
     });
-  } catch (error) {
+  } catch {
     return res.json({
       status: 'ok',
       service: 'try-on-api',
@@ -32,4 +30,3 @@ router.get('/', async (req, res) => {
 });
 
 module.exports = router;
-

@@ -218,6 +218,15 @@ export function AppProvider({ children }) {
     return data;
   };
 
+  const tryOn = async (productId, token) => {
+    const { data } = await http.post(
+      '/try-on',
+      { productId },
+      { headers: authHeaders(token), timeout: 120000 },
+    );
+    return data;
+  };
+
   const value = {
     health,
     session,
@@ -236,6 +245,7 @@ export function AppProvider({ children }) {
     createProduct,
     updateProduct,
     deleteProduct,
+    tryOn,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

@@ -7,6 +7,7 @@ import { useForm } from 'react-hook-form';
 import { useApp } from './context/AppContext';
 
 import ProfilePage from './components/ProfilePage';
+import TryOnPage from './components/TryOnPage';
 import CategoryForm from './components/admin/CategoryForm';
 import CategoryList from './components/admin/CategoryList';
 import ProductPage from './components/admin/ProductPage';
@@ -207,6 +208,14 @@ function AppHeader({ pathname, session }) {
                 </LinkButton>
               </>
             ) : null}
+            {session.user.role === 'CUSTOMER' ? (
+              <LinkButton variant="ghost" href="/try-on" onClick={(event) => {
+                event.preventDefault();
+                navigate('/try-on');
+              }}>
+                Thử đồ
+              </LinkButton>
+            ) : null}
             <LinkButton variant="ghost" href="/profile" onClick={(event) => {
               event.preventDefault();
               navigate('/profile');
@@ -280,6 +289,7 @@ function LandingPage() {
             <h1 className="mt-6 max-w-2xl text-4xl font-semibold tracking-tight text-white sm:text-5xl lg:text-6xl">
               Thử đồ trực tuyến trước khi quyết định mua.
             </h1>
+            <p className="mt-3 text-sm text-slate-500">Designed &amp; built by Dat Nguyen</p>
             <p className="mt-5 max-w-2xl text-base leading-7 text-slate-300 sm:text-lg">
               Try-on giúp khách truy cập hiểu sản phẩm nhanh hơn, xem trước lợi
               ích của virtual try-on và bắt đầu luồng đăng ký hoặc đăng nhập từ
@@ -841,7 +851,13 @@ function App() {
       <main className="relative mx-auto flex w-full max-w-7xl flex-col gap-6 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
         <AppHeader pathname={pathname} session={session} />
 
-        {pathname === '/profile' ? (
+        {pathname === '/try-on' ? (
+          session.user ? (
+            <TryOnPage />
+          ) : (
+            (() => { navigate('/login'); return null; })()
+          )
+        ) : pathname === '/profile' ? (
           session.user ? (
             <ProfilePage />
           ) : (

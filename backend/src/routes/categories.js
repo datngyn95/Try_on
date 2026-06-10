@@ -1,7 +1,7 @@
 const express = require('express');
 const Joi = require('joi');
 
-const prisma = require('../lib/prisma');
+const supabase = require('../lib/supabase');
 const { requireAuth, requireAdmin } = require('../middleware/auth');
 
 const router = express.Router();
@@ -19,51 +19,52 @@ function formatValidationError(error) {
   return error.details.reduce(
     (result, item) => {
       const field = item.path[0];
-
       if (field && !result.errors[field]) {
         result.errors[field] = item.message;
       }
-
       return result;
     },
-    {
-      message: 'Vui lòng kiểm tra lại thông tin đã nhập',
-      errors: {},
-    },
+    { message: 'Vui lòng kiểm tra lại thông tin đã nhập', errors: {} },
   );
 }
 
-function normalizeCategory(category) {
+function normalizeCategory(row, productCounts = {}) {
   return {
-    id: category.id,
-    name: category.name,
-    productCount: category._count?.products ?? 0,
-    createdAt: category.createdAt,
-    updatedAt: category.updatedAt,
+    id: row.id,
+    name: row.name,
+    productCount: productCounts[row.id] ?? 0,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
   };
 }
 
-async function ensureUniqueName(name, ignoredId = null) {
-  const existingCategory = await prisma.category.findUnique({
-    where: { name },
-    select: { id: true },
-  });
+async function getProductCounts() {
+  const { data } = await supabase.from('products').select('category_id');
+  return (data || []).reduce((acc, p) => {
+    acc[p.category_id] = (acc[p.category_id] || 0) + 1;
+    return acc;
+  }, {});
+}
 
-  return !existingCategory || existingCategory.id === ignoredId;
+async function ensureUniqueName(name, ignoredId = null) {
+  const { data } = await supabase
+    .from('categories')
+    .select('id')
+    .eq('name', name)
+    .maybeSingle();
+  return !data || data.id === ignoredId;
 }
 
 router.get('/', async (req, res, next) => {
   try {
-    const categories = await prisma.category.findMany({
-      orderBy: { createdAt: 'asc' },
-      include: {
-        _count: {
-          select: { products: true },
-        },
-      },
-    });
+    const [{ data: categories }, productCounts] = await Promise.all([
+      supabase.from('categories').select('*').order('created_at', { ascending: true }),
+      getProductCounts(),
+    ]);
 
-    return res.json({ categories: categories.map(normalizeCategory) });
+    return res.json({
+      categories: (categories || []).map((c) => normalizeCategory(c, productCounts)),
+    });
   } catch (error) {
     return next(error);
   }
@@ -81,7 +82,6 @@ router.post('/', requireAuth, requireAdmin, async (req, res, next) => {
     }
 
     const uniqueName = await ensureUniqueName(value.name);
-
     if (!uniqueName) {
       return res.status(409).json({
         message: 'Tên danh mục đã tồn tại',
@@ -89,27 +89,27 @@ router.post('/', requireAuth, requireAdmin, async (req, res, next) => {
       });
     }
 
-    const category = await prisma.category.create({
-      data: { name: value.name },
-      include: {
-        _count: {
-          select: { products: true },
-        },
-      },
-    });
+    const { data: category, error: insertError } = await supabase
+      .from('categories')
+      .insert({ name: value.name })
+      .select('*')
+      .single();
+
+    if (insertError) {
+      if (insertError.code === '23505') {
+        return res.status(409).json({
+          message: 'Tên danh mục đã tồn tại',
+          errors: { name: 'Tên danh mục đã tồn tại' },
+        });
+      }
+      throw insertError;
+    }
 
     return res.status(201).json({
       message: 'Đã thêm danh mục',
       category: normalizeCategory(category),
     });
   } catch (error) {
-    if (error.code === 'P2002') {
-      return res.status(409).json({
-        message: 'Tên danh mục đã tồn tại',
-        errors: { name: 'Tên danh mục đã tồn tại' },
-      });
-    }
-
     return next(error);
   }
 });
@@ -125,17 +125,17 @@ router.patch('/:id', requireAuth, requireAdmin, async (req, res, next) => {
       return res.status(400).json(formatValidationError(error));
     }
 
-    const category = await prisma.category.findUnique({
-      where: { id: req.params.id },
-      select: { id: true },
-    });
+    const { data: category } = await supabase
+      .from('categories')
+      .select('id')
+      .eq('id', req.params.id)
+      .maybeSingle();
 
     if (!category) {
       return res.status(404).json({ message: 'Không tìm thấy danh mục' });
     }
 
     const uniqueName = await ensureUniqueName(value.name, category.id);
-
     if (!uniqueName) {
       return res.status(409).json({
         message: 'Tên danh mục đã tồn tại',
@@ -143,56 +143,57 @@ router.patch('/:id', requireAuth, requireAdmin, async (req, res, next) => {
       });
     }
 
-    const updatedCategory = await prisma.category.update({
-      where: { id: category.id },
-      data: { name: value.name },
-      include: {
-        _count: {
-          select: { products: true },
-        },
-      },
-    });
+    const { data: updated, error: updateError } = await supabase
+      .from('categories')
+      .update({ name: value.name })
+      .eq('id', category.id)
+      .select('*')
+      .single();
 
-    return res.json({
-      message: 'Đã cập nhật danh mục',
-      category: normalizeCategory(updatedCategory),
-    });
-  } catch (error) {
-    if (error.code === 'P2002') {
-      return res.status(409).json({
-        message: 'Tên danh mục đã tồn tại',
-        errors: { name: 'Tên danh mục đã tồn tại' },
-      });
+    if (updateError) {
+      if (updateError.code === '23505') {
+        return res.status(409).json({
+          message: 'Tên danh mục đã tồn tại',
+          errors: { name: 'Tên danh mục đã tồn tại' },
+        });
+      }
+      throw updateError;
     }
 
+    const productCounts = await getProductCounts();
+    return res.json({
+      message: 'Đã cập nhật danh mục',
+      category: normalizeCategory(updated, productCounts),
+    });
+  } catch (error) {
     return next(error);
   }
 });
 
 router.delete('/:id', requireAuth, requireAdmin, async (req, res, next) => {
   try {
-    const category = await prisma.category.findUnique({
-      where: { id: req.params.id },
-      include: {
-        _count: {
-          select: { products: true },
-        },
-      },
-    });
+    const { data: category } = await supabase
+      .from('categories')
+      .select('id')
+      .eq('id', req.params.id)
+      .maybeSingle();
 
     if (!category) {
       return res.status(404).json({ message: 'Không tìm thấy danh mục' });
     }
 
-    if (category._count.products > 0) {
+    const { count } = await supabase
+      .from('products')
+      .select('*', { count: 'exact', head: true })
+      .eq('category_id', category.id);
+
+    if (count > 0) {
       return res.status(409).json({
         message: 'Không thể xóa danh mục đang có sản phẩm liên quan',
       });
     }
 
-    await prisma.category.delete({
-      where: { id: category.id },
-    });
+    await supabase.from('categories').delete().eq('id', category.id);
 
     return res.json({ message: 'Đã xóa danh mục' });
   } catch (error) {

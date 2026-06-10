@@ -1,5 +1,5 @@
 const { verifyToken } = require('../lib/jwt');
-const prisma = require('../lib/prisma');
+const supabase = require('../lib/supabase');
 
 function requireAuth(req, res, next) {
   const header = req.headers.authorization || '';
@@ -19,10 +19,11 @@ function requireAuth(req, res, next) {
 
 async function requireAdmin(req, res, next) {
   try {
-    const user = await prisma.user.findUnique({
-      where: { id: req.user.sub },
-      select: { id: true, role: true },
-    });
+    const { data: user } = await supabase
+      .from('users')
+      .select('id, role')
+      .eq('id', req.user.sub)
+      .maybeSingle();
 
     if (!user) {
       return res.status(401).json({ message: 'Invalid or expired token' });
@@ -39,7 +40,4 @@ async function requireAdmin(req, res, next) {
   }
 }
 
-module.exports = {
-  requireAuth,
-  requireAdmin,
-};
+module.exports = { requireAuth, requireAdmin };

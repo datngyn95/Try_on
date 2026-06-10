@@ -16,6 +16,7 @@ model User {
   createdAt    DateTime     @default(now()) @map("created_at")
   updatedAt    DateTime     @updatedAt @map("updated_at")
   profile      UserProfile?
+  tryOnResults TryOnResult[]
 
   @@map("users")
 }
@@ -48,14 +49,29 @@ model Category {
 }
 
 model Product {
-  id               String   @id @default(cuid())
-  categoryId       String   @map("category_id")
+  id               String        @id @default(cuid())
+  categoryId       String        @map("category_id")
   name             String
-  price            Decimal  @db.Decimal(10, 2)
-  flatLayPhotoPath String   @map("flat_lay_photo_path")
-  createdAt        DateTime @default(now()) @map("created_at")
-  updatedAt        DateTime @updatedAt @map("updated_at")
-  category         Category @relation(fields: [categoryId], references: [id])
+  price            Decimal       @db.Decimal(10, 2)
+  flatLayPhotoPath String        @map("flat_lay_photo_path")
+  createdAt        DateTime      @default(now()) @map("created_at")
+  updatedAt        DateTime      @updatedAt @map("updated_at")
+  category         Category      @relation(fields: [categoryId], references: [id])
+  tryOnResults     TryOnResult[]
 
   @@map("products")
+}
+
+model TryOnResult {
+  id              String   @id @default(cuid())
+  userId          String   @map("user_id")
+  productId       String   @map("product_id")
+  resultImagePath String   @map("result_image_path")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product         Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, productId])
+  @@map("try_on_results")
 }

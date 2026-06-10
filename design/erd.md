@@ -1,6 +1,6 @@
 # ERD Database - Try-on
 
-Tài liệu này mô tả ERD hiện hành cho dự án Try-on. Ở sprint 2, ERD được mở rộng từ nền tảng xác thực và hồ sơ khách hàng của sprint 1 để bổ sung dữ liệu danh mục và sản phẩm phục vụ quản lý kho hàng.
+Tài liệu này mô tả ERD hiện hành cho dự án Try-on. Ở sprint 3, ERD được mở rộng từ nền tảng quản lý kho hàng của sprint 2 để bổ sung bảng cache kết quả thử đồ phục vụ phòng thử đồ ảo.
 
 ## Phạm vi hiện tại
 
@@ -10,13 +10,16 @@ Tài liệu này mô tả ERD hiện hành cho dự án Try-on. Ở sprint 2, ER
 - Phân quyền cơ bản giữa Customer và Admin
 - Quản lý danh mục sản phẩm
 - Quản lý sản phẩm với ảnh flat lay
+- Cache kết quả thử đồ ảo do Gemini AI tạo ra
 
 ## ERD
 
 ```mermaid
 erDiagram
   users ||--o| user_profiles : has
+  users ||--o{ try_on_results : generates
   categories ||--o{ products : contains
+  products ||--o{ try_on_results : featured_in
 
   users {
     string id PK
@@ -49,6 +52,15 @@ erDiagram
     string name
     decimal price
     string flat_lay_photo_path
+    datetime created_at
+    datetime updated_at
+  }
+
+  try_on_results {
+    string id PK
+    string user_id FK
+    string product_id FK
+    string result_image_path
     datetime created_at
     datetime updated_at
   }
@@ -95,6 +107,18 @@ Lưu thông tin sản phẩm quần áo để hiển thị và quản trị kho 
 - `flat_lay_photo_path`: đường dẫn ảnh sản phẩm trải phẳng. Ảnh thật được lưu trong Supabase Storage
 - `created_at`, `updated_at`: mốc thời gian tạo và cập nhật
 
+## Mô tả bảng (bổ sung sprint 3)
+
+### `try_on_results`
+
+Lưu cache kết quả thử đồ do Gemini AI tạo ra, tránh gọi lại API khi cùng một người dùng xem lại cùng một sản phẩm.
+
+- `id`: khóa chính, sinh tự động bằng `cuid()`
+- `user_id`: khóa ngoại trỏ về `users.id`
+- `product_id`: khóa ngoại trỏ về `products.id`
+- `result_image_path`: đường dẫn ảnh kết quả thử đồ lưu trong Supabase Storage
+- `created_at`, `updated_at`: mốc thời gian tạo và cập nhật
+
 ## Quan hệ
 
 - Một `user` có tối đa một `user_profile`
@@ -103,6 +127,9 @@ Lưu thông tin sản phẩm quần áo để hiển thị và quản trị kho 
 - Một `category` có nhiều `product`
 - Mỗi `product` bắt buộc thuộc một `category`
 - Không nên xóa `category` khi còn `product` liên quan. API quản trị cần từ chối thao tác này hoặc yêu cầu Admin xử lý product trước
+- Một `user` có nhiều `try_on_result` (mỗi sản phẩm đã thử là một bản ghi)
+- Một `product` có nhiều `try_on_result` (nhiều người dùng có thể thử cùng sản phẩm)
+- Cặp `(user_id, product_id)` trong `try_on_results` phải unique — đây là key cache
 
 ## Ràng buộc chính
 
@@ -114,17 +141,21 @@ Lưu thông tin sản phẩm quần áo để hiển thị và quản trị kho 
 - `full_body_photo_path` chỉ lưu đường dẫn file, ảnh thật được quản lý trong Supabase Storage
 - `height_cm` và `weight_kg` nên được kiểm tra lớn hơn 0 ở tầng ứng dụng hoặc migration
 - `categories.name` phải unique để tránh trùng danh mục
-- `products.name` là bắt buộc nhưng không cần unique trong sprint 2 vì cùng tên có thể xuất hiện ở biến thể khác nhau
+- `products.name` là bắt buộc nhưng không cần unique vì cùng tên có thể xuất hiện ở biến thể khác nhau
 - `products.price` phải lớn hơn 0, validate ở tầng ứng dụng hoặc migration
 - `products.category_id` phải trỏ đến category tồn tại
 - `products.flat_lay_photo_path` là bắt buộc khi tạo sản phẩm mới
 - Ảnh flat lay dùng cùng giới hạn upload hiện có: JPEG hoặc PNG, tối đa 5MB
+- `try_on_results.(user_id, product_id)` phải unique — dùng `@@unique` trong Prisma để đảm bảo upsert đúng
+- `try_on_results.result_image_path` chỉ lưu đường dẫn, ảnh thật lưu trong Supabase Storage (bucket riêng)
+- Xóa `user` hoặc `product` sẽ xóa luôn `try_on_results` liên quan theo `ON DELETE CASCADE`
 
 ## Ghi chú triển khai
 
 - Hồ sơ có thể được tạo sau khi người dùng cập nhật lần đầu, hoặc tạo sẵn bản ghi rỗng tùy cách triển khai API
-- Khi triển khai code sprint 2, cần cập nhật Prisma schema để đồng bộ với ERD này
 - Seed danh mục ban đầu nên được quản lý trong `backend/prisma/seed.js`
-- Xóa sản phẩm ở sprint 2 có thể là hard delete vì chưa có đơn hàng hoặc giỏ hàng tham chiếu product. Khi bổ sung mua sắm ở sprint sau, cần đánh giá lại soft delete hoặc snapshot product trong order item
+- Xóa sản phẩm có thể là hard delete vì chưa có đơn hàng tham chiếu. Khi bổ sung mua sắm ở sprint 4, cần đánh giá lại soft delete hoặc snapshot product trong order item
 - Khi sprint sau thêm bảng mới, cập nhật trực tiếp file này thay vì tạo một file ERD riêng cho từng sprint, để giữ một nguồn thiết kế duy nhất
-- Chưa bao gồm các bảng cho phòng thử đồ, giỏ hàng, đơn hàng hay lịch sử thử đồ
+- `try_on_results` dùng upsert theo `(user_id, product_id)` — nếu người dùng thử lại sản phẩm cũ thì ghi đè kết quả cũ
+- Gemini AI được gọi từ backend qua `@google/generative-ai` SDK; `GEMINI_API_KEY` lấy từ Google AI Studio và lưu trong `backend/.env`
+- Chưa bao gồm các bảng cho giỏ hàng và đơn hàng

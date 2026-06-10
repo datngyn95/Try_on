@@ -147,6 +147,39 @@ function normalizeObjectPath(filePath) {
   }
 }
 
+async function downloadImage(filePath) {
+  const objectPath = normalizeObjectPath(filePath);
+  if (!objectPath) return null;
+
+  const { data, error } = await getSupabaseClient()
+    .storage
+    .from(getStorageBucket())
+    .download(objectPath);
+
+  if (error) throw error;
+
+  return Buffer.from(await data.arrayBuffer());
+}
+
+async function uploadImageBuffer(buffer, mimeType, folder, ownerId) {
+  const client = getSupabaseClient();
+  await ensureStorageBucket();
+
+  const ext = mimeType === 'image/png' ? '.png' : '.jpg';
+  const fileName = `${ownerId}-${Date.now()}-${randomUUID()}${ext}`;
+  const objectPath = `${folder}/${fileName}`;
+
+  const { error } = await client.storage.from(getStorageBucket()).upload(
+    objectPath,
+    buffer,
+    { contentType: mimeType, upsert: false },
+  );
+
+  if (error) throw error;
+
+  return objectPath;
+}
+
 async function uploadImage(file, folder, ownerId) {
   const client = getSupabaseClient();
   await ensureStorageBucket();
@@ -252,5 +285,7 @@ module.exports = {
   createSignedImageUrl,
   createSignedImageUrls,
   deleteImage,
+  downloadImage,
   uploadImage,
+  uploadImageBuffer,
 };

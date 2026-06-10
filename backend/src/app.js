@@ -9,6 +9,7 @@ const authRouter = require('./routes/auth');
 const profileRouter = require('./routes/profile');
 const categoriesRouter = require('./routes/categories');
 const productsRouter = require('./routes/products');
+const tryOnRouter = require('./routes/tryOn');
 const { errorHandler, notFound } = require('./middleware/errorHandler');
 
 function createApp() {
@@ -34,7 +35,7 @@ function createApp() {
   app.get('/', (req, res) => {
     res.json({
       message: 'Try-on API is running',
-      endpoints: ['/api/health', '/api/auth/register', '/api/auth/login', '/api/auth/me', '/api/profile', '/api/categories', '/api/products'],
+      endpoints: ['/api/health', '/api/auth/register', '/api/auth/login', '/api/auth/me', '/api/profile', '/api/categories', '/api/products', '/api/try-on'],
     });
   });
 
@@ -43,6 +44,7 @@ function createApp() {
   app.use('/api/profile', profileRouter);
   app.use('/api/categories', categoriesRouter);
   app.use('/api/products', productsRouter);
+  app.use('/api/try-on', tryOnRouter);
 
   app.use(notFound);
   app.use(errorHandler);

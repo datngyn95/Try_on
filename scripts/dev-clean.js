@@ -3,38 +3,51 @@
 const { execSync, spawn } = require('node:child_process');
 
 const ports = [4000, 5173];
+const isWindows = process.platform === 'win32';
 
 function findListeningPids(port) {
   try {
-    const output = execSync(`lsof -tiTCP:${port} -sTCP:LISTEN`, {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    }).trim();
+    if (isWindows) {
+      const output = execSync(
+        `netstat -ano | findstr ":${port} " | findstr "LISTENING"`,
+        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
+      ).trim();
 
-    if (!output) {
-      return [];
+      if (!output) return [];
+
+      return [...new Set(
+        output.split('\n')
+          .map((line) => {
+            const parts = line.trim().split(/\s+/);
+            return Number(parts[parts.length - 1]);
+          })
+          .filter(Boolean)
+      )];
+    } else {
+      const output = execSync(`lsof -tiTCP:${port} -sTCP:LISTEN`, {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }).trim();
+
+      if (!output) return [];
+
+      return [...new Set(output.split('\n').map((v) => Number(v.trim())).filter(Boolean))];
     }
-
-    return [...new Set(output.split('\n').map((value) => Number(value.trim())).filter(Boolean))];
-  } catch (error) {
-    if (error.status === 1) {
-      return [];
-    }
-
-    throw error;
+  } catch {
+    return [];
   }
 }
 
-function killPid(pid, signal = 'SIGTERM') {
+function killPid(pid) {
   try {
-    process.kill(pid, signal);
-    return true;
-  } catch (error) {
-    if (error.code === 'ESRCH') {
-      return false;
+    if (isWindows) {
+      execSync(`taskkill /F /PID ${pid}`, { stdio: 'ignore' });
+    } else {
+      process.kill(pid, 'SIGTERM');
     }
-
-    throw error;
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -42,11 +55,7 @@ async function waitForPortRelease(port, timeoutMs = 3000) {
   const startedAt = Date.now();
 
   while (Date.now() - startedAt < timeoutMs) {
-    const pids = findListeningPids(port);
-    if (pids.length === 0) {
-      return;
-    }
-
+    if (findListeningPids(port).length === 0) return;
     await new Promise((resolve) => setTimeout(resolve, 150));
   }
 }
@@ -60,24 +69,19 @@ async function main() {
       continue;
     }
 
-    console.log(
-      `[dev:clean] Killing processes on port ${port}: ${pids.join(', ')}`,
-    );
+    console.log(`[dev:clean] Killing processes on port ${port}: ${pids.join(', ')}`);
 
     for (const pid of pids) {
-      killPid(pid, 'SIGTERM');
+      killPid(pid);
     }
 
     await waitForPortRelease(port);
 
     const remainingPids = findListeningPids(port);
     if (remainingPids.length > 0) {
-      console.log(
-        `[dev:clean] Force killing remaining processes on port ${port}: ${remainingPids.join(', ')}`,
-      );
-
+      console.log(`[dev:clean] Force killing remaining on port ${port}: ${remainingPids.join(', ')}`);
       for (const pid of remainingPids) {
-        killPid(pid, 'SIGKILL');
+        killPid(pid);
       }
     }
   }
@@ -90,12 +94,7 @@ async function main() {
   });
 
   child.on('exit', (code, signal) => {
-    if (signal) {
-      process.exit(1);
-      return;
-    }
-
-    process.exit(code ?? 0);
+    process.exit(signal ? 1 : (code ?? 0));
   });
 }
 
